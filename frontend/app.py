@@ -1,6 +1,7 @@
 """Streamlit chat UI for Qwen served by vLLM.
 
-Talks to vLLM through its OpenAI-compatible API at VLLM_BASE_URL (e.g. http://vllm:8000/v1).
+Talks to vLLM through its OpenAI-compatible API at VLLM_BASE_URL
+(the Helm chart sets it to http://qwen-chat-vllm:8000/v1).
 """
 
 import os

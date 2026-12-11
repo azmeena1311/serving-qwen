@@ -8,6 +8,5 @@ COPY app.py .
 RUN useradd --create-home --uid 10001 --user-group app
 ENV HOME=/home/app
 USER 10001
-ENV VLLM_BASE_URL=http://vllm:8000/v1
 EXPOSE 8501
 CMD ["streamlit", "run", "app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true"]

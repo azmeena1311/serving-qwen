@@ -24,7 +24,7 @@ DEPLOYMENTS_DIR="${DEPLOYMENTS_DIR:-$ROOT/../deployments}"
 APP_FILE="$DEPLOYMENTS_DIR/serving-qwen/application.yaml"
 
 for cmd in terraform az kubectl; do
-  command -v "$cmd" >/dev/null || { echo "Missing '$cmd'. See README (Deploy to Azure)."; exit 1; }
+  command -v "$cmd" >/dev/null || { echo "Missing '$cmd'. See README (Deploy to AKS)."; exit 1; }
 done
 az account show -o none 2>/dev/null || { echo "Run 'az login' first."; exit 1; }
 
