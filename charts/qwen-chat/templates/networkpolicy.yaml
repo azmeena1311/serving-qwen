@@ -1,0 +1,22 @@
+{{- if .Values.networkPolicy.enabled }}
+# vLLM accepts traffic only from the frontend pods, on the API port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "qwen-chat.fullname" . }}-vllm
+  labels:
+    {{- include "qwen-chat.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "qwen-chat.selectorLabels" (dict "ctx" . "component" "vllm") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "qwen-chat.selectorLabels" (dict "ctx" . "component" "frontend") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8000
+{{- end }}

@@ -1,0 +1,17 @@
+Qwen chat is deploying. vLLM can take a few minutes to load the model:
+  kubectl -n {{ .Release.Namespace }} get pods -w
+
+{{- if eq .Values.frontend.service.type "LoadBalancer" }}
+
+Chat app (once EXTERNAL-IP is set):
+  kubectl -n {{ .Release.Namespace }} get svc {{ include "qwen-chat.fullname" . }}-frontend
+{{- else }}
+
+Chat app:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "qwen-chat.fullname" . }}-frontend 8501:{{ .Values.frontend.service.port }}
+  then open http://localhost:8501
+{{- end }}
+
+vLLM API (OpenAI-compatible):
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "qwen-chat.fullname" . }}-vllm 8000:{{ .Values.vllm.service.port }}
+  then http://localhost:8000/v1

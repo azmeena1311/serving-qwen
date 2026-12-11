@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Provision Azure (AKS + GPU pool + Argo CD) with Terraform, then register the Argo CD Application
-# from azmeena1311/serving-qwen-deployments (folder serving-qwen/). Images come from GHCR,
-# built by .github/workflows/release.yml, which also writes their tag into that repo.
+# from azmeena1311/deployments (folder serving-qwen/). That Application deploys this repo's
+# charts/qwen-chat. Images come from GHCR, built by .github/workflows/release.yml, which also
+# writes their tag into charts/qwen-chat/values.yaml.
 #
 #   1. terraform apply   -> resource group, AKS (system + T4 GPU pool), NVIDIA device plugin, Argo CD
 #   2. kubectl           -> optional pull secret for private GHCR images, optional Git credentials
@@ -9,9 +10,9 @@
 #                           then your IP is added as the only source allowed to reach the chat app
 #
 # Needs: terraform, az (logged in), kubectl, a local clone of the deployments repo, and one
-# successful Release run (so its serving-qwen/values-aks.yaml names images that exist).
-#   DEPLOYMENTS_DIR  default: ../serving-qwen-deployments (next to this repo)
-#   GIT_USERNAME / GIT_TOKEN     token with read access to the deployments repo (it is private)
+# successful Release run (so charts/qwen-chat/values.yaml names images that exist).
+#   DEPLOYMENTS_DIR  default: ../deployments (next to this repo)
+#   GIT_USERNAME / GIT_TOKEN     token with read access to this repo (private), where the chart is
 #   GHCR_USERNAME / GHCR_TOKEN   private packages only: token with read:packages
 # Costs money while it exists (AKS nodes, T4 GPU node ~ $0.5/hour). Remove with ./infra/destroy.sh
 set -euo pipefail
@@ -19,7 +20,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TF_DIR="$ROOT/infra/terraform"
 NAMESPACE="qwen-chat"
-DEPLOYMENTS_DIR="${DEPLOYMENTS_DIR:-$ROOT/../serving-qwen-deployments}"
+DEPLOYMENTS_DIR="${DEPLOYMENTS_DIR:-$ROOT/../deployments}"
 APP_FILE="$DEPLOYMENTS_DIR/serving-qwen/application.yaml"
 
 for cmd in terraform az kubectl; do
@@ -30,7 +31,7 @@ az account show -o none 2>/dev/null || { echo "Run 'az login' first."; exit 1; }
 [ -f "$APP_FILE" ] || {
   echo "Missing $APP_FILE"
   echo "Clone the deployments repo next to this one:"
-  echo "  git clone https://github.com/azmeena1311/serving-qwen-deployments.git \"$ROOT/../serving-qwen-deployments\""
+  echo "  git clone https://github.com/azmeena1311/deployments.git \"$ROOT/../deployments\""
   echo "or set DEPLOYMENTS_DIR to your clone."
   exit 1
 }

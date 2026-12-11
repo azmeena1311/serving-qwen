@@ -8,16 +8,15 @@ There are two repos:
 
 | Repo | Holds |
 |---|---|
-| **serving-qwen** (this one) | Application code, the two Docker images, Terraform for AKS, CI and release workflows |
-| [**serving-qwen-deployments**](https://github.com/azmeena1311/serving-qwen-deployments) | What runs in the cluster: the Argo CD Application, the Helm chart and image tags, in the folder `serving-qwen/` |
+| **serving-qwen** (this one) | Application code, the two Docker images, the Helm chart (with image tags), Terraform for AKS, CI and release workflows |
+| [**deployments**](https://github.com/azmeena1311/deployments) | Argo CD manifests only, one folder per project. This project's is `serving-qwen/application.yaml` |
 
 ```
- serving-qwen ── CI (lint, tests, scans) ── Release: build + push to ghcr.io
-                                                 │ commits the new image tag
-                                                 ▼
- serving-qwen-deployments/serving-qwen ◄── Argo CD (in AKS) watches it ──► namespace qwen-chat
-                                              ├─ qwen-chat-vllm      :8000  GPU node (T4), internal only
-                                              └─ qwen-chat-frontend  :80    LoadBalancer, your IP only
+ serving-qwen ── CI (lint, tests, scans) ── Release: build + push to ghcr.io,
+                                            commit new tag to charts/qwen-chat/values.yaml
+ deployments/serving-qwen/application.yaml ──► Argo CD (in AKS) syncs charts/qwen-chat ──► namespace qwen-chat
+                                                 ├─ qwen-chat-vllm      :8000  GPU node (T4), internal only
+                                                 └─ qwen-chat-frontend  :80    LoadBalancer, your IP only
 ```
 
 ## Layout
@@ -26,6 +25,7 @@ There are two repos:
 frontend/                 image qwen-frontend: Streamlit UI (talks to VLLM_BASE_URL)
   app.py, Dockerfile, requirements*.txt, tests/
 vllm-server/Dockerfile    image qwen-vllm-gpu: vLLM (NVIDIA GPU, vllm/vllm-openai) with the model baked in
+charts/qwen-chat/         Helm chart for both (values.yaml holds the image tags the Release writes)
 infra/terraform/          AKS (system + T4 GPU pool), NVIDIA device plugin, Argo CD
 infra/deploy.sh           terraform apply + register the Argo CD Application from the deployments repo
 infra/destroy.sh          delete all Azure resources
@@ -62,23 +62,18 @@ VLLM_BASE_URL=http://localhost:8000/v1 .venv/bin/streamlit run frontend/app.py
 | Dockerfiles | hadolint, `docker buildx build --check`, build and health-check the frontend image |
 | ShellCheck | `infra/*.sh` |
 | Terraform | `fmt -check`, `validate`, tflint (with the azurerm ruleset) |
+| Kubernetes | `helm lint --strict`, kubeconform on the rendered chart |
 | Security | Trivy misconfiguration scan (HIGH/CRITICAL fail the build) |
 | Workflows | actionlint |
 
-The chart and Argo CD Application are checked by the deployments repo's own CI.
+The Argo CD Application is checked by the deployments repo's own CI.
 
 **`release.yml`** runs after CI passes on `main`, or when you start it manually:
 1. Builds `qwen-frontend` and `qwen-vllm-gpu` for linux/amd64.
 2. Pushes them to `ghcr.io/azmeena1311/` with the commit's short SHA and `latest` as tags.
-3. Commits the new tag to `serving-qwen/values-aks.yaml` in the deployments repo.
+3. Commits the new tag to `charts/qwen-chat/values.yaml` in this repo.
 
 Argo CD picks up that commit and rolls out the new images.
-
-Step 3 needs a repo secret, because the workflow's built-in `GITHUB_TOKEN` can't push to another repo:
-- Create a fine-grained token with **Contents: Read and write** on `azmeena1311/serving-qwen-deployments` only.
-- Add it in this repo under *Settings → Secrets and variables → Actions* as `DEPLOYMENTS_REPO_TOKEN`.
-
-Without it, the images are still pushed, and the workflow shows a warning instead of updating the tag.
 
 GHCR packages start out private. Either make both packages public (on GitHub, under *Packages → package settings*),
 or give the cluster a pull secret: set `GHCR_USERNAME` and `GHCR_TOKEN` (a token with `read:packages`)
@@ -93,7 +88,7 @@ Terraform (`infra/terraform/`) creates:
 - the NVIDIA device plugin, so pods can request `nvidia.com/gpu`
 - Argo CD
 
-The chart in the deployments repo then deploys:
+The chart then deploys:
 - vLLM on the GPU node
 - the frontend behind a LoadBalancer that only accepts your IP
 - a NetworkPolicy so only the frontend can call vLLM
@@ -112,10 +107,10 @@ The chart in the deployments repo then deploys:
    in your region (default `eastus`), and request at least 4. New subscriptions usually have 0.
 3. Clone the deployments repo next to this one, if you haven't already:
    ```bash
-   git clone https://github.com/azmeena1311/serving-qwen-deployments.git ../serving-qwen-deployments
+   git clone https://github.com/azmeena1311/deployments.git ../deployments
    ```
-4. Give Argo CD read access to the deployments repo, which is private. Create a fine-grained token with
-   *Contents: read* on `azmeena1311/serving-qwen-deployments`, and export it as `GIT_TOKEN`
+4. Give Argo CD read access to this repo, which is private and holds the chart. Create a fine-grained
+   token with *Contents: read* on `azmeena1311/serving-qwen`, and export it as `GIT_TOKEN`
    (with `GIT_USERNAME=azmeena1311`) before the next step.
 5. Deploy. This takes about 20 minutes: about 15 for AKS, then the model load.
    ```bash
@@ -140,8 +135,9 @@ The chart in the deployments repo then deploys:
    Then use `http://localhost:8000/v1`.
 
 **Day to day:**
-- Code changes: push to `main` here. CI, then Release, update the image tag in the deployments repo, and Argo CD rolls it out.
-- Settings changes (replicas, GPU memory, context length and so on): edit the deployments repo and push. Argo CD applies it within about 3 minutes.
+- Code changes: push to `main` here. CI, then Release, update the image tag in the chart, and Argo CD rolls it out.
+- Settings changes (replicas, GPU memory, context length and so on): edit `charts/qwen-chat/values.yaml` and push. Argo CD applies it within about 3 minutes.
+- What or where to deploy (branch, namespace, sync policy): edit `serving-qwen/application.yaml` in the deployments repo and run `deploy.sh` again.
 
 **Costs:** the T4 node is roughly $0.5 an hour, plus the system node.
 - To keep the cluster with no GPU node, set `gpu_node_count = 0` in `infra/terraform/terraform.tfvars` (copy `terraform.tfvars.example`) and run `terraform -chdir=infra/terraform apply`.

@@ -1,11 +1,8 @@
 name: Release
 
 # After CI passes on main: build both images, push them to GitHub Container Registry, then write
-# the new tag into serving-qwen/values-aks.yaml in azmeena1311/serving-qwen-deployments.
-# Argo CD watches that repo and deploys the change.
-#
-# Needs repo secret DEPLOYMENTS_REPO_TOKEN: a fine-grained token with Contents: read and write
-# on azmeena1311/serving-qwen-deployments (GITHUB_TOKEN can't push to another repo).
+# the new tag into charts/qwen-chat/values.yaml. Argo CD (Application in azmeena1311/deployments,
+# folder serving-qwen/) watches this chart and deploys the change.
 on:
   workflow_run:
     workflows: [CI]
@@ -92,29 +89,18 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ env.SOURCE_SHA }}
 
-  bump-deployments:
-    name: Update image tags in serving-qwen-deployments
+  bump-chart:
+    name: Point the Helm chart at the new images
     needs: images
     runs-on: ubuntu-latest
-    env:
-      DEPLOYMENTS_REPO: azmeena1311/serving-qwen-deployments
-      VALUES_FILE: serving-qwen/values-aks.yaml
-      HAS_TOKEN: ${{ secrets.DEPLOYMENTS_REPO_TOKEN != '' }}
+    permissions:
+      contents: write
     steps:
-      - name: Check for the deployments repo token
-        if: env.HAS_TOKEN != 'true'
-        run: |
-          echo "::warning::DEPLOYMENTS_REPO_TOKEN is not set, so the new image tag was not written to $DEPLOYMENTS_REPO. Add it under Settings > Secrets and variables > Actions."
-
       - uses: actions/checkout@v4
-        if: env.HAS_TOKEN == 'true'
         with:
-          repository: ${{ env.DEPLOYMENTS_REPO }}
           ref: main
-          token: ${{ secrets.DEPLOYMENTS_REPO_TOKEN }}
 
-      - name: Update ${{ env.VALUES_FILE }}
-        if: env.HAS_TOKEN == 'true'
+      - name: Update charts/qwen-chat/values.yaml
         env:
           REGISTRY: ${{ needs.images.outputs.registry }}
           TAG: ${{ needs.images.outputs.tag }}
@@ -124,18 +110,16 @@ jobs:
             .vllm.image.tag = strenv(TAG) |
             .frontend.image.repository = strenv(REGISTRY) + "/qwen-frontend" |
             .frontend.image.tag = strenv(TAG)
-          ' "$VALUES_FILE"
+          ' charts/qwen-chat/values.yaml
           git diff
 
       - name: Commit and push
-        if: env.HAS_TOKEN == 'true'
         env:
           TAG: ${{ needs.images.outputs.tag }}
         run: |
-          if git diff --quiet; then echo "Already on ${TAG}."; exit 0; fi
+          if git diff --quiet; then echo "Chart already on ${TAG}."; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "serving-qwen: deploy images ${TAG}" \
-            -m "From ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${SOURCE_SHA}"
+          git commit -am "Deploy images ${TAG} [skip ci]"
           git pull --rebase origin main
           git push origin HEAD:main

@@ -1,0 +1,89 @@
+# Targets a GPU cluster (AKS with an NVIDIA T4 node pool).
+#
+# Images come from GitHub Container Registry. .github/workflows/release.yml builds them,
+# pushes them, and writes the new tag below; Argo CD (Application in azmeena1311/deployments,
+# folder serving-qwen/) then deploys the change.
+
+# For private GHCR packages: a docker-registry secret in the release namespace
+# (infra/deploy.sh creates `ghcr-pull` when GHCR_TOKEN is set). Unused for public packages.
+imagePullSecrets:
+  - name: ghcr-pull
+
+vllm:
+  image:
+    repository: ghcr.io/azmeena1311/qwen-vllm-gpu
+    tag: latest   # set by the release workflow
+    pullPolicy: IfNotPresent
+  # Extra flags for `vllm serve` (the image already sets model, dtype, port).
+  extraArgs: []
+  env:
+    GPU_UTIL: "0.85"
+    MAX_MODEL_LEN: "8192"
+  resources:
+    limits:
+      nvidia.com/gpu: 1
+      memory: 20Gi
+    requests:
+      cpu: "2"
+      memory: 12Gi
+  # vLLM needs a big /dev/shm.
+  shmSize: 4Gi
+  nodeSelector:
+    accelerator: nvidia
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+  # Model loading can take minutes; the pod gets startupProbe.failureThreshold x 10s.
+  startupProbe:
+    failureThreshold: 90
+  service:
+    port: 8000
+
+frontend:
+  image:
+    repository: ghcr.io/azmeena1311/qwen-frontend
+    tag: latest   # set by the release workflow
+    pullPolicy: IfNotPresent
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  service:
+    type: LoadBalancer
+    port: 80
+    # Who may open the chat app. Set to ["<your-ip>/32"]. Empty = anyone.
+    loadBalancerSourceRanges: []
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+  nodeSelector: {}
+  tolerations: []
+
+# Only the frontend may call the vLLM API (needs a network policy engine, e.g. Calico on AKS).
+networkPolicy:
+  enabled: true
