@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+    # Docs-only pushes skip CI, and therefore skip Release (no image rebuild, no redeploy).
+    paths-ignore: ["**.md"]
   pull_request:
   workflow_dispatch:
 
