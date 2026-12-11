@@ -12,13 +12,19 @@ ENV MODEL=${MODEL} \
     GPU_UTIL=0.85 \
     MAX_MODEL_LEN=8192
 
+# Non-root user (uid 10001) for running the server. The vllm/vllm-openai image already has a
+# `vllm` user, so use our own name; HOME stays /home/vllm, where the chart mounts an emptyDir for
+# vLLM/torch caches. Done before the model download so a failure here is quick.
+RUN if ! getent passwd 10001 >/dev/null; then \
+      useradd --uid 10001 --no-user-group --gid users --no-create-home --home-dir /home/vllm qwen; \
+    fi \
+    && mkdir -p /home/vllm \
+    && chown 10001:10001 /home/vllm
+
 RUN python3 -c "import os; from huggingface_hub import snapshot_download; snapshot_download(os.environ['MODEL'])"
 
-ENV HF_HUB_OFFLINE=1
-
-# Run as a non-root user. HOME holds vLLM/torch caches (an emptyDir in Kubernetes).
-RUN useradd --create-home --uid 10001 --user-group vllm
-ENV HOME=/home/vllm
+ENV HF_HUB_OFFLINE=1 \
+    HOME=/home/vllm
 USER 10001
 
 EXPOSE 8000
