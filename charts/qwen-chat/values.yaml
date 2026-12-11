@@ -11,7 +11,7 @@ imagePullSecrets:
 vllm:
   image:
     repository: ghcr.io/azmeena1311/qwen-vllm-gpu
-    tag: 41c2e4e # set by the release workflow
+    tag: 17dc90b # set by the release workflow
     pullPolicy: IfNotPresent
   # Extra flags for `vllm serve` (the image already sets model, dtype, port).
   extraArgs: []
@@ -53,7 +53,7 @@ vllm:
 frontend:
   image:
     repository: ghcr.io/azmeena1311/qwen-frontend
-    tag: 41c2e4e # set by the release workflow
+    tag: 17dc90b # set by the release workflow
     pullPolicy: IfNotPresent
   replicas: 1
   resources:
