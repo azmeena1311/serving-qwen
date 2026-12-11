@@ -36,6 +36,12 @@ resource "azurerm_kubernetes_cluster" "aks" {
     vm_size         = var.system_vm_size
     node_count      = 1
     os_disk_size_gb = 64
+
+    upgrade_settings {
+      max_surge                     = "10%"
+      drain_timeout_in_minutes      = 0
+      node_soak_duration_in_minutes = 0
+    }
   }
 
   identity {
@@ -73,6 +79,13 @@ resource "azurerm_kubernetes_cluster_node_pool" "cpu_inference" {
   }
   node_taints = ["inference=cpu:NoSchedule"]
 
+  # Azure's defaults, stated explicitly so later plans don't show them as changes.
+  upgrade_settings {
+    max_surge                     = "10%"
+    drain_timeout_in_minutes      = 0
+    node_soak_duration_in_minutes = 0
+  }
+
   tags = var.tags
 }
 
@@ -89,6 +102,13 @@ resource "azurerm_kubernetes_cluster_node_pool" "gpu" {
     accelerator = "nvidia"
   }
   node_taints = ["nvidia.com/gpu=present:NoSchedule"]
+
+  # Azure's defaults, stated explicitly so later plans don't show them as changes.
+  upgrade_settings {
+    max_surge                     = "10%"
+    drain_timeout_in_minutes      = 0
+    node_soak_duration_in_minutes = 0
+  }
 
   tags = var.tags
 }
