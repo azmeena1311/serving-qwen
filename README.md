@@ -155,7 +155,7 @@ Main Terraform variables (in `infra/terraform/terraform.tfvars`):
 |---|---|---|
 | Running `deploy.sh` | **Contributor** or **Owner** on the subscription | The subscription's creator is Owner already. A teammate who only manages this project needs Contributor on `qwen-vllm-rg` (`az role assignment create --assignee <email> --role Contributor --scope /subscriptions/<sub-id>/resourceGroups/qwen-vllm-rg`). For `kubectl` only, they need *Azure Kubernetes Service Cluster User Role* on the cluster. |
 | Azure services | `Microsoft.ContainerService`, `Microsoft.Compute`, `Microsoft.Network` registered | Once per subscription: `az provider register -n <name>` |
-| Argo CD to read the chart | `GIT_USERNAME` + `GIT_TOKEN` | fine-grained token, *Contents: read* on `azmeena1311/serving-qwen` (the repo is private) |
+| Argo CD to read the chart | nothing while the repo is public | if you make `azmeena1311/serving-qwen` private again: `GIT_USERNAME` + `GIT_TOKEN`, a fine-grained token with *Contents: read* on it |
 | AKS to pull images | public packages, or `GHCR_USERNAME` + `GHCR_TOKEN` | make `qwen-frontend` and `qwen-vllm-cpu` (and `qwen-vllm-gpu`) public under *GitHub → Packages*, or use a token with `read:packages` |
 
 ### Steps
@@ -173,11 +173,9 @@ Main Terraform variables (in `infra/terraform/terraform.tfvars`):
    ```bash
    git clone https://github.com/azmeena1311/deployments.git ../deployments
    ```
-5. Export the tokens from the table above:
-   ```bash
-   export GIT_USERNAME=azmeena1311 GIT_TOKEN=<token>
-   ```
-   If you keep the packages private, also export `GHCR_USERNAME` and `GHCR_TOKEN`.
+5. Only if the repo or the packages are private, export the tokens from the table above
+   (`GIT_USERNAME` + `GIT_TOKEN`, `GHCR_USERNAME` + `GHCR_TOKEN`). `deploy.sh` asks for `GIT_TOKEN` if it's
+   unset; press Enter to skip it for a public repo.
 6. Deploy. This takes about 20 minutes: about 15 for AKS, then the model load.
    ```bash
    ./infra/deploy.sh
@@ -189,7 +187,8 @@ Main Terraform variables (in `infra/terraform/terraform.tfvars`):
    - creates the pull secret and the Argo CD repo credentials
    - applies `../deployments/serving-qwen/application.yaml`
    - limits the chat app to your IP
-   - prints the chat URL
+   - installs monitoring from `../deployments/monitoring` (see "Monitoring"), with a random Grafana password
+   - prints the chat URL and how to open Grafana
 
    Use `deploy.sh` rather than `kubectl apply` on the Application by hand: without the IP limit, the chat app's load balancer is open to anyone.
 7. Use it:
@@ -222,9 +221,41 @@ Argo CD has prune and self-heal turned on. Anything you change in the cluster by
 Bigger models: `Qwen/Qwen2.5-1.5B-Instruct` still runs on CPU, just slower. On a 16 GB T4, `Qwen/Qwen2.5-3B-Instruct`
 fits, and so does `Qwen/Qwen2.5-7B-Instruct-AWQ` (a quantized version, smaller in memory).
 
+### Monitoring
+
+Prometheus, Grafana and Loki run in the `monitoring` namespace. They're defined as three Argo CD
+Applications in the deployments repo (`monitoring/`), installed from the upstream Helm charts:
+
+| Piece | What it does |
+|---|---|
+| Prometheus (`kube-prometheus-stack`) | Collects metrics every 15-30 s: nodes, pods, Kubernetes objects, and vLLM's `/metrics`. Kept 7 days on a 10 GiB disk |
+| Loki + Alloy | Alloy reads every pod's logs and sends them to Loki, dropping vLLM's `GET /health` probe lines. Kept 7 days on a 10 GiB disk |
+| Grafana | Dashboards and log search over both |
+
+Open Grafana:
+```bash
+kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80
+```
+Then go to http://localhost:3000, user `admin`. Copy the password to your clipboard with:
+```bash
+kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d | pbcopy
+```
+
+Where to look:
+- **Dashboards → Qwen chat → Qwen chat: vLLM**: requests running and waiting, KV cache use, tokens per
+  second, end-to-end latency and time to first token (p50/p95), pod CPU and memory, and the logs of
+  all `qwen-chat` pods together.
+- **Dashboards → Kubernetes / Compute Resources / …**: the standard cluster, node and pod dashboards.
+- **Explore → Loki**: search the logs of every pod, for example `{namespace="qwen-chat"}`,
+  `{namespace="qwen-chat", component="vllm"} |= "ERROR"`, or `{namespace="argocd"}`. Logs stay after a pod is replaced.
+
+vLLM's NetworkPolicy lets in only the frontend and, for `/metrics`, Prometheus pods in the `monitoring`
+namespace (`networkPolicy.prometheusNamespace` in the chart).
+
 ### Costs and cleanup
 
-About $0.4 an hour on CPU (two `D4s_v4`). The GPU option is about $0.7 an hour. The load balancer and disks add a little.
+About $0.4 an hour on CPU (two `D4s_v4`). The GPU option is about $0.7 an hour. The load balancer and the two
+10 GiB monitoring disks (Prometheus, Loki) add a few dollars a month.
 - With the GPU option, to keep the cluster without the GPU, set `gpu_node_count = 0` and run `terraform -chdir=infra/terraform apply`.
 - To delete everything:
   ```bash
@@ -240,4 +271,5 @@ About $0.4 an hour on CPU (two `D4s_v4`). The GPU option is about $0.7 an hour. 
 | Argo CD app `Unknown` / repository not accessible | `GIT_TOKEN` is missing or can't read `azmeena1311/serving-qwen`; re-run `deploy.sh` with it set |
 | CPU: vLLM killed (`OOMKilled`) | Raise `resources.limits.memory` or lower `VLLM_CPU_KVCACHE_SPACE` in `values-cpu.yaml` |
 | GPU: vLLM fails with a CUDA or driver error | The latest vLLM images need NVIDIA driver 580 or newer. Pin an older base: add `build-args: VLLM_IMAGE=vllm/vllm-openai:v0.32.0` (CUDA 12.9) to the `qwen-vllm-gpu` build step in `release.yml` |
+| Grafana's vLLM panels are empty | Prometheus can't scrape vLLM: check *Status → Targets* in Prometheus (`kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090`) and that the vLLM NetworkPolicy has the Prometheus rule |
 | Chat app shows "Can't reach vLLM" | vLLM is still loading the model: `kubectl -n qwen-chat logs deploy/qwen-chat-vllm -f` |
