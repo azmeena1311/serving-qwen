@@ -27,6 +27,8 @@ resource "azurerm_kubernetes_cluster" "aks" {
   location            = azurerm_resource_group.rg.location
   dns_prefix          = "${local.name}-${random_string.suffix.result}"
   kubernetes_version  = var.kubernetes_version
+  # AKS puts node VMs, disks and the load balancer in its own group; give it a clear name.
+  node_resource_group = "${local.name}-nodes-rg"
 
   default_node_pool {
     name            = "system"

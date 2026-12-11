@@ -103,8 +103,15 @@ Argo CD sees that commit and rolls out the new images.
 
 ### What gets created
 
-Terraform (`infra/terraform/`) creates:
-- a resource group
+Everything goes into one Azure subscription, set as `subscription_id` in `infra/terraform/terraform.tfvars`
+(git-ignored; copy `terraform.tfvars.example`). The subscription must be **pay-as-you-go**, because free-trial
+subscriptions can't run GPU VMs.
+
+Terraform (`infra/terraform/`) creates two resource groups:
+- **`qwen-vllm-rg`**, which holds the project resources: the AKS cluster, its node pools and, through the cluster, Argo CD and the device plugin
+- **`qwen-vllm-nodes-rg`**, which AKS manages itself: node VMs, disks, the load balancer and the public IP
+
+`./infra/destroy.sh` removes both. Terraform also creates:
 - an AKS cluster with RBAC and Calico network policy, whose Kubernetes API only your IP can reach
 - a system node pool (`Standard_D4s_v5`) for Argo CD and the frontend
 - a GPU node pool (`Standard_NC4as_T4_v3`, one NVIDIA T4 with 16 GB). Its nodes are labelled `accelerator=nvidia` and carry the taint `nvidia.com/gpu=present:NoSchedule`, so only GPU workloads run there.
@@ -125,6 +132,8 @@ Main Terraform variables (set them in `infra/terraform/terraform.tfvars`, copied
 
 | For | What | How |
 |---|---|---|
+| Running `deploy.sh` | **Contributor** or **Owner** on the subscription | The subscription's creator is Owner already. A teammate who only manages this project needs Contributor on `qwen-vllm-rg` (`az role assignment create --assignee <email> --role Contributor --scope /subscriptions/<sub-id>/resourceGroups/qwen-vllm-rg`). For `kubectl` only, they need *Azure Kubernetes Service Cluster User Role* on the cluster. |
+| Azure services | `Microsoft.ContainerService`, `Microsoft.Compute`, `Microsoft.Network` registered | Once per subscription: `az provider register -n <name>` |
 | Argo CD to read the chart | `GIT_USERNAME` + `GIT_TOKEN` | fine-grained token, *Contents: read* on `azmeena1311/serving-qwen` (the repo is private) |
 | AKS to pull images | public packages, or `GHCR_USERNAME` + `GHCR_TOKEN` | make `qwen-frontend` and `qwen-vllm-gpu` public under *GitHub → Packages*, or use a token with `read:packages` |
 | A T4 GPU | Azure quota | *Quotas → Compute → Standard NCASv3_T4 Family vCPUs*: request at least 4 in your region |
