@@ -1,5 +1,6 @@
 {{- if .Values.networkPolicy.enabled }}
-# vLLM accepts traffic only from the frontend pods, on the API port.
+# vLLM accepts traffic only from the frontend pods and, if set, from Prometheus
+# (to scrape /metrics), on the API port.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -19,4 +20,16 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
+    {{- with .Values.networkPolicy.prometheusNamespace }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 8000
+    {{- end }}
 {{- end }}

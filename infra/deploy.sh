@@ -113,6 +113,19 @@ kubectl apply -f "$APP_FILE"
 kubectl -n argocd patch application qwen-chat --type merge -p \
   "{\"spec\":{\"source\":{\"helm\":{\"parameters\":[{\"name\":\"frontend.service.loadBalancerSourceRanges[0]\",\"value\":\"$ALLOWED_IP/32\"}]}}}}"
 
+MON_DIR="$DEPLOYMENTS_DIR/monitoring"
+if [ -d "$MON_DIR" ]; then
+  echo "==> Monitoring: Prometheus, Grafana, Loki, Alloy (from $MON_DIR)"
+  kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
+  # Grafana's admin login: a random password, created once and never stored in Git.
+  if ! kubectl -n monitoring get secret grafana-admin >/dev/null 2>&1; then
+    kubectl -n monitoring create secret generic grafana-admin \
+      --from-literal=admin-user=admin \
+      --from-literal=admin-password="$(openssl rand -base64 24)" >/dev/null
+  fi
+  kubectl apply -f "$MON_DIR"
+fi
+
 echo "    Waiting for the chat app's public IP (vLLM may still be loading the model)..."
 LB_IP=""
 for _ in $(seq 1 60); do
@@ -127,5 +140,7 @@ echo "  Chat app:    http://${LB_IP:-<pending: kubectl -n $NAMESPACE get svc qwe
 echo "  Pods:        kubectl -n $NAMESPACE get pods -w"
 echo "  Argo CD UI:  kubectl -n argocd port-forward svc/argocd-server 8080:443   -> https://localhost:8080"
 echo "               user admin, password: kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d"
+echo "  Grafana:     kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80   -> http://localhost:3000"
+echo "               user admin, password: kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d"
 echo "  vLLM runs on: $ACCELERATOR"
 echo "  Delete all:  ./infra/destroy.sh"

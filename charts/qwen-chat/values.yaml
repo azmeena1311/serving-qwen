@@ -84,3 +84,6 @@ frontend:
 # Only the frontend may call the vLLM API (needs a network policy engine, e.g. Calico on AKS).
 networkPolicy:
   enabled: true
+  # Namespace of the Prometheus that scrapes vLLM's /metrics (deployments/monitoring).
+  # Set to "" to allow only the frontend.
+  prometheusNamespace: monitoring
