@@ -1,0 +1,29 @@
+# vLLM server for Qwen on CPU (x86_64 nodes, e.g. Azure Standard_D4s_v4). No GPU needed.
+# The model is downloaded at build time, so the image runs without internet.
+ARG VLLM_IMAGE=vllm/vllm-openai-cpu:latest-x86_64
+FROM ${VLLM_IMAGE}
+
+ARG MODEL=Qwen/Qwen2.5-0.5B-Instruct
+ENV MODEL=${MODEL} \
+    HF_HOME=/models \
+    MAX_MODEL_LEN=8192 \
+    VLLM_CPU_KVCACHE_SPACE=2
+
+# Non-root user (uid 10001) for running the server; HOME is /home/vllm, where the chart mounts
+# an emptyDir for vLLM/torch caches. Reuses uid 10001 if the base image already has it.
+RUN if ! getent passwd 10001 >/dev/null; then \
+      useradd --uid 10001 --no-user-group --gid users --no-create-home --home-dir /home/vllm qwen; \
+    fi \
+    && mkdir -p /home/vllm \
+    && chown 10001:10001 /home/vllm
+
+RUN python3 -c "import os; from huggingface_hub import snapshot_download; snapshot_download(os.environ['MODEL'])"
+
+ENV HF_HUB_OFFLINE=1 \
+    HOME=/home/vllm
+USER 10001
+
+EXPOSE 8000
+
+# bfloat16 is vLLM's recommended dtype on CPU. Extra `docker run ... <args>` go to `vllm serve`.
+ENTRYPOINT ["sh", "-c", "exec vllm serve \"$MODEL\" --served-model-name qwen --host 0.0.0.0 --port 8000 --dtype bfloat16 --max-model-len \"$MAX_MODEL_LEN\" \"$@\"", "--"]

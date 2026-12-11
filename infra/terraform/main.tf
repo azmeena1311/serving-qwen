@@ -1,7 +1,8 @@
 # Azure resources for the Qwen chat stack on Kubernetes:
 #   (images live in GitHub Container Registry, ghcr.io, built by .github/workflows/release.yml)
-#   - AKS cluster: a system node pool + a GPU node pool (NVIDIA T4)
-#   - NVIDIA device plugin, so pods can request nvidia.com/gpu
+#   - AKS cluster: a system node pool + an inference node pool for vLLM,
+#     either CPU (accelerator = "cpu", default) or GPU (accelerator = "gpu", NVIDIA T4)
+#   - NVIDIA device plugin (GPU only), so pods can request nvidia.com/gpu
 #   - Argo CD, which deploys the Helm chart in charts/qwen-chat from Git
 
 resource "random_string" "suffix" {
@@ -58,8 +59,26 @@ resource "azurerm_kubernetes_cluster" "aks" {
   tags = var.tags
 }
 
-# GPU nodes. AKS installs the NVIDIA driver on them; only pods that tolerate the taint run here.
+# CPU inference node for vLLM (accelerator = "cpu"). Only pods that tolerate the taint run here.
+resource "azurerm_kubernetes_cluster_node_pool" "cpu_inference" {
+  count                 = var.accelerator == "cpu" ? 1 : 0
+  name                  = "inference"
+  kubernetes_cluster_id = azurerm_kubernetes_cluster.aks.id
+  vm_size               = var.cpu_inference_vm_size
+  node_count            = 1
+  os_disk_size_gb       = 64
+
+  node_labels = {
+    inference = "cpu"
+  }
+  node_taints = ["inference=cpu:NoSchedule"]
+
+  tags = var.tags
+}
+
+# GPU nodes (accelerator = "gpu"). AKS installs the NVIDIA driver; only pods that tolerate the taint run here.
 resource "azurerm_kubernetes_cluster_node_pool" "gpu" {
+  count                 = var.accelerator == "gpu" ? 1 : 0
   name                  = "gpu"
   kubernetes_cluster_id = azurerm_kubernetes_cluster.aks.id
   vm_size               = var.gpu_vm_size
@@ -77,6 +96,7 @@ resource "azurerm_kubernetes_cluster_node_pool" "gpu" {
 # ---------- In-cluster add-ons ----------
 # Advertises the T4 as the `nvidia.com/gpu` resource on GPU nodes.
 resource "helm_release" "nvidia_device_plugin" {
+  count            = var.accelerator == "gpu" ? 1 : 0
   name             = "nvidia-device-plugin"
   repository       = "https://nvidia.github.io/k8s-device-plugin"
   chart            = "nvidia-device-plugin"

@@ -10,6 +10,10 @@ output "aks_name" {
   value = azurerm_kubernetes_cluster.aks.name
 }
 
+output "accelerator" {
+  value = var.accelerator
+}
+
 output "allowed_ip" {
   value = var.allowed_ip
 }

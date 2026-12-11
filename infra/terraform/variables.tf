@@ -38,6 +38,23 @@ variable "system_vm_size" {
   default     = "Standard_D4s_v4"
 }
 
+variable "accelerator" {
+  description = "Where vLLM runs: \"cpu\" (a Standard_D4s_v4 inference node, no GPU quota needed) or \"gpu\" (an NVIDIA T4 node, needs NCASv3_T4 quota). Match the chart values: values-cpu.yaml for cpu."
+  type        = string
+  default     = "cpu"
+
+  validation {
+    condition     = contains(["cpu", "gpu"], var.accelerator)
+    error_message = "accelerator must be \"cpu\" or \"gpu\"."
+  }
+}
+
+variable "cpu_inference_vm_size" {
+  description = "VM size for the CPU inference node pool (accelerator = \"cpu\"). Standard_D4s_v4 = 4 vCPU, 16 GB."
+  type        = string
+  default     = "Standard_D4s_v4"
+}
+
 variable "gpu_vm_size" {
   description = "VM size for the GPU node pool. Standard_NC4as_T4_v3 = 1x NVIDIA T4 16 GB."
   type        = string
@@ -45,7 +62,7 @@ variable "gpu_vm_size" {
 }
 
 variable "gpu_node_count" {
-  description = "Number of GPU nodes. Set to 0 to stop paying for the GPU while keeping the cluster."
+  description = "Number of GPU nodes when accelerator = \"gpu\". Set to 0 to stop paying for the GPU while keeping the cluster."
   type        = number
   default     = 1
 }

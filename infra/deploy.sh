@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Provision Azure (AKS + GPU pool + Argo CD) with Terraform, then register the Argo CD Application
+# Provision Azure (AKS + CPU or GPU inference pool + Argo CD) with Terraform, then register the Argo CD Application
 # from azmeena1311/deployments (folder serving-qwen/). That Application deploys this repo's
 # charts/qwen-chat. Images come from GHCR, built by .github/workflows/release.yml, which also
 # writes their tag into charts/qwen-chat/values.yaml.
 #
-#   1. terraform apply   -> resource group, AKS (system + T4 GPU pool), NVIDIA device plugin, Argo CD
+#   1. terraform apply   -> resource groups, AKS (system pool + CPU or T4 GPU inference pool), Argo CD
 #   2. kubectl           -> optional pull secret for private GHCR images, optional Git credentials
 #   3. kubectl apply     -> serving-qwen/application.yaml from the deployments repo; Argo CD syncs it,
 #                           then your IP is added as the only source allowed to reach the chat app
@@ -14,7 +14,7 @@
 #   DEPLOYMENTS_DIR  default: ../deployments (next to this repo)
 #   GIT_USERNAME / GIT_TOKEN     token with read access to this repo (private), where the chart is
 #   GHCR_USERNAME / GHCR_TOKEN   private packages only: token with read:packages
-# Costs money while it exists (AKS nodes, T4 GPU node ~ $0.5/hour). Remove with ./infra/destroy.sh
+# Costs money while it exists (2 x D4s_v4 ~ $0.4/hour on CPU; a T4 GPU node adds ~ $0.5/hour). Remove with ./infra/destroy.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -53,6 +53,17 @@ terraform -chdir="$TF_DIR" apply ${TF_VARS[@]+"${TF_VARS[@]}"}
 
 out() { terraform -chdir="$TF_DIR" output -raw "$1"; }
 ALLOWED_IP="$(out allowed_ip)"
+ACCELERATOR="$(out accelerator)"
+
+# The Argo CD Application must match the node pool Terraform created.
+if [ "$ACCELERATOR" = cpu ] && ! grep -q 'values-cpu.yaml' "$APP_FILE"; then
+  echo "accelerator = cpu, but $APP_FILE doesn't list values-cpu.yaml: vLLM would wait for a GPU node."
+  exit 1
+fi
+if [ "$ACCELERATOR" = gpu ] && grep -q 'values-cpu.yaml' "$APP_FILE"; then
+  echo "accelerator = gpu, but $APP_FILE lists values-cpu.yaml: remove it to run vLLM on the GPU."
+  exit 1
+fi
 
 echo "==> [2/3] Connecting kubectl to AKS"
 eval "$(out get_credentials_command)"
@@ -105,5 +116,5 @@ echo "  Chat app:    http://${LB_IP:-<pending: kubectl -n $NAMESPACE get svc qwe
 echo "  Pods:        kubectl -n $NAMESPACE get pods -w"
 echo "  Argo CD UI:  kubectl -n argocd port-forward svc/argocd-server 8080:443   -> https://localhost:8080"
 echo "               user admin, password: kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d"
-echo "  No GPU cost: set gpu_node_count = 0 and re-run terraform apply"
+echo "  vLLM runs on: $ACCELERATOR"
 echo "  Delete all:  ./infra/destroy.sh"

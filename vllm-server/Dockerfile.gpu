@@ -6,7 +6,7 @@
 ARG VLLM_IMAGE=vllm/vllm-openai:latest
 FROM ${VLLM_IMAGE}
 
-ARG MODEL=Qwen/Qwen2.5-1.5B-Instruct
+ARG MODEL=Qwen/Qwen2.5-0.5B-Instruct
 ENV MODEL=${MODEL} \
     HF_HOME=/models \
     GPU_UTIL=0.85 \

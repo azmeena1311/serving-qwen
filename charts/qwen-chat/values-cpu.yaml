@@ -1,0 +1,28 @@
+# Run vLLM on a CPU node instead of a GPU (Terraform accelerator = "cpu").
+# Used on top of values.yaml: the Argo CD Application lists both files.
+# Helm merges maps with values.yaml, so GPU-only keys are removed with null.
+vllm:
+  image:
+    # Tag comes from values.yaml (the Release workflow builds GPU and CPU images with the same tag).
+    repository: ghcr.io/azmeena1311/qwen-vllm-cpu
+  env:
+    GPU_UTIL: null
+    MAX_MODEL_LEN: "8192"
+    VLLM_CPU_KVCACHE_SPACE: "2" # GiB of RAM for the KV cache
+  resources:
+    requests:
+      cpu: "3"
+      memory: 4Gi
+    limits:
+      nvidia.com/gpu: null
+      memory: 8Gi
+  shmSize: 1Gi
+  # The CPU inference node pool (Standard_D4s_v4) is labelled and tainted for vLLM only.
+  nodeSelector:
+    accelerator: null
+    inference: cpu
+  tolerations:
+    - key: inference
+      operator: Equal
+      value: cpu
+      effect: NoSchedule

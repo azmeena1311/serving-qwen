@@ -1,6 +1,6 @@
 name: Release
 
-# After CI passes on main: build both images, push them to GitHub Container Registry, then write
+# After CI passes on main: build the frontend and both vLLM images (CPU and GPU), push them to GitHub Container Registry, then write
 # the new tag into charts/qwen-chat/values.yaml. Argo CD (Application in azmeena1311/deployments,
 # folder serving-qwen/) watches this chart and deploys the change.
 on:
@@ -36,9 +36,13 @@ jobs:
             context: frontend
             file: frontend/Dockerfile
             free_disk: false
+          - image: qwen-vllm-cpu
+            context: vllm-server
+            file: vllm-server/Dockerfile.cpu
+            free_disk: false
           - image: qwen-vllm-gpu
             context: vllm-server
-            file: vllm-server/Dockerfile
+            file: vllm-server/Dockerfile.gpu
             free_disk: true # CUDA base image (~28 GB unpacked) + model (~3 GB)
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
@@ -105,6 +109,7 @@ jobs:
           REGISTRY: ${{ needs.images.outputs.registry }}
           TAG: ${{ needs.images.outputs.tag }}
         run: |
+          # values-cpu.yaml swaps the vLLM repository to qwen-vllm-cpu and keeps this tag.
           yq -i '
             .vllm.image.repository = strenv(REGISTRY) + "/qwen-vllm-gpu" |
             .vllm.image.tag = strenv(TAG) |
