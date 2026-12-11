@@ -8,11 +8,10 @@
 # (infra/deploy.sh creates `ghcr-pull` when GHCR_TOKEN is set). Unused for public packages.
 imagePullSecrets:
   - name: ghcr-pull
-
 vllm:
   image:
     repository: ghcr.io/azmeena1311/qwen-vllm-gpu
-    tag: latest   # set by the release workflow
+    tag: 41c2e4e # set by the release workflow
     pullPolicy: IfNotPresent
   # Extra flags for `vllm serve` (the image already sets model, dtype, port).
   extraArgs: []
@@ -51,11 +50,10 @@ vllm:
     failureThreshold: 90
   service:
     port: 8000
-
 frontend:
   image:
     repository: ghcr.io/azmeena1311/qwen-frontend
-    tag: latest   # set by the release workflow
+    tag: 41c2e4e # set by the release workflow
     pullPolicy: IfNotPresent
   replicas: 1
   resources:
@@ -83,7 +81,6 @@ frontend:
       drop: ["ALL"]
   nodeSelector: {}
   tolerations: []
-
 # Only the frontend may call the vLLM API (needs a network policy engine, e.g. Calico on AKS).
 networkPolicy:
   enabled: true
