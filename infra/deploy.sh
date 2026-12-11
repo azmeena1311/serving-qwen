@@ -4,12 +4,12 @@
 #
 #   1. terraform apply   -> resource group, AKS (system + T4 GPU pool), NVIDIA device plugin, Argo CD
 #   2. kubectl           -> optional pull secret for private GHCR images, optional Git credentials
-#   3. kubectl apply     -> Argo CD Application; Argo CD syncs the Helm chart from Git
+#   3. kubectl apply     -> gitops/qwen-chat-application.yaml; Argo CD syncs the Helm chart from Git,
+#                           then your IP is added as the only source allowed to reach the chat app
 #
 # Needs: terraform, az (logged in), kubectl, this repo on GitHub, and one successful run of the
 # Release workflow (so charts/qwen-chat/values.yaml points at real ghcr.io images).
-#   GIT_REPO_URL     default: `git remote get-url origin`
-#   GIT_REVISION     default: main
+# The repo URL and branch Argo CD uses are in gitops/qwen-chat-application.yaml.
 #   GIT_USERNAME / GIT_TOKEN     private repo only: token with read access to the repo
 #   GHCR_USERNAME / GHCR_TOKEN   private packages only: token with read:packages
 # Costs money while it exists (AKS nodes, T4 GPU node ~ $0.5/hour). Remove with ./infra/destroy.sh
@@ -18,15 +18,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TF_DIR="$ROOT/infra/terraform"
 NAMESPACE="qwen-chat"
+APP_FILE="$ROOT/gitops/qwen-chat-application.yaml"
 
 for cmd in terraform az kubectl; do
   command -v "$cmd" >/dev/null || { echo "Missing '$cmd'. See README (Deploy to Azure)."; exit 1; }
 done
 az account show -o none 2>/dev/null || { echo "Run 'az login' first."; exit 1; }
 
-GIT_REPO_URL="${GIT_REPO_URL:-$(git -C "$ROOT" remote get-url origin 2>/dev/null || true)}"
-GIT_REVISION="${GIT_REVISION:-main}"
-[ -n "$GIT_REPO_URL" ] || { echo "Push this repo to GitHub (or set GIT_REPO_URL): Argo CD deploys from Git."; exit 1; }
+GIT_REPO_URL="$(sed -n 's/^ *repoURL: *//p' "$APP_FILE")"
+GIT_REVISION="$(sed -n 's/^ *targetRevision: *//p' "$APP_FILE")"
 if grep -q 'ghcr.io/OWNER/' "$ROOT/charts/qwen-chat/values.yaml"; then
   echo "charts/qwen-chat/values.yaml still says ghcr.io/OWNER/..."
   echo "Run the Release workflow on GitHub first (it pushes the images and updates that file), then git pull."
@@ -80,10 +80,10 @@ EOF
 fi
 
 echo "==> [3/3] Creating the Argo CD Application"
-sed -e "s#__GIT_REPO_URL__#$GIT_REPO_URL#" \
-    -e "s#__GIT_REVISION__#$GIT_REVISION#" \
-    -e "s#__ALLOWED_IP__#$ALLOWED_IP#" \
-    "$ROOT/gitops/qwen-chat-application.yaml.tpl" | kubectl apply -f -
+kubectl apply -f "$APP_FILE"
+# Only your IP may reach the chat app's load balancer (kept out of Git on purpose).
+kubectl -n argocd patch application qwen-chat --type merge -p \
+  "{\"spec\":{\"source\":{\"helm\":{\"parameters\":[{\"name\":\"frontend.service.loadBalancerSourceRanges[0]\",\"value\":\"$ALLOWED_IP/32\"}]}}}}"
 
 echo "    Waiting for the chat app's public IP (vLLM may still be loading the model)..."
 LB_IP=""

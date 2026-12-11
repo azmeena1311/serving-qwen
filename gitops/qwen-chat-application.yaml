@@ -1,6 +1,10 @@
 # Argo CD Application: deploys charts/qwen-chat from Git and keeps the cluster in sync with it.
 # Image repository and tag come from charts/qwen-chat/values.yaml, which the release workflow
-# updates after pushing new images to GHCR. infra/deploy.sh fills the __PLACEHOLDERS__ and applies this.
+# updates after pushing new images to GHCR.
+#
+# Apply with infra/deploy.sh (or `kubectl apply -f gitops/qwen-chat-application.yaml`).
+# deploy.sh also adds your IP as frontend.service.loadBalancerSourceRanges on the live
+# Application, so the IP isn't stored in Git.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -11,15 +15,12 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: __GIT_REPO_URL__
-    targetRevision: __GIT_REVISION__
+    repoURL: https://github.com/azmeena1311/serving-qwen.git
+    targetRevision: main
     path: charts/qwen-chat
     helm:
       valueFiles:
         - values.yaml
-      parameters:
-        - name: frontend.service.loadBalancerSourceRanges[0]
-          value: __ALLOWED_IP__/32
   destination:
     server: https://kubernetes.default.svc
     namespace: qwen-chat

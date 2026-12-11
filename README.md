@@ -20,7 +20,7 @@ frontend/                 image qwen-frontend: Streamlit UI (talks to VLLM_BASE_
 vllm-server/Dockerfile    image qwen-vllm-gpu: vLLM (NVIDIA GPU, vllm/vllm-openai) with the model baked in
 charts/qwen-chat/         Helm chart for both components
   values.yaml             settings for AKS (image tags written by the Release workflow)
-gitops/                   Argo CD Application template
+gitops/                   Argo CD Application (repo URL + branch Argo CD deploys from)
 infra/terraform/          AKS (system + T4 GPU pool), NVIDIA device plugin, Argo CD
 infra/deploy.sh           terraform apply + register the Argo CD Application
 infra/destroy.sh          delete all Azure resources
@@ -100,13 +100,17 @@ The chart then deploys:
    in your region (default `eastus`), and request at least 4. New subscriptions usually have 0.
 3. Push this repo to GitHub and wait for the **Release** workflow to finish.
    - It pushes the images and fills in the real `ghcr.io/<owner>` in `values.yaml`. Then run `git pull`.
-   - For a private repo, set `GIT_USERNAME` and `GIT_TOKEN` (read access) before deploying, so Argo CD can read it.
+   - Argo CD deploys `main` of `https://github.com/azmeena1311/serving-qwen.git` (set in
+     `gitops/qwen-chat-application.yaml`; change `targetRevision` there to deploy another branch).
+   - The repo is private, so give Argo CD read access: set `GIT_USERNAME` and `GIT_TOKEN`
+     (a fine-grained token with *Contents: read* on this repo) before deploying.
 4. Deploy. This takes about 20 minutes: about 15 for AKS, then the model load.
    ```bash
    ./infra/deploy.sh
    ```
    It shows you the Terraform plan to approve, connects `kubectl`, applies the Argo CD Application,
-   and prints the chat URL.
+   limits the chat app to your IP, and prints the chat URL. Use `deploy.sh` rather than applying the
+   Application by hand: without that IP limit, the chat app's load balancer is open to anyone.
 5. Look around:
    ```bash
    kubectl -n qwen-chat get pods -w
