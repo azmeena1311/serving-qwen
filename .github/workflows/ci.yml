@@ -85,32 +85,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - run: tflint --format compact
 
-  kubernetes:
-    name: Helm lint + manifest validation
-    runs-on: ubuntu-latest
-    env:
-      KUBECONFORM: >-
-        docker run --rm -i ghcr.io/yannh/kubeconform:latest -strict -summary
-        -schema-location default
-        -schema-location https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
-    steps:
-      - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
-      - name: Helm lint
-        run: |
-          helm lint --strict charts/qwen-chat
-      - name: Validate rendered manifests (kubeconform)
-        run: |
-          helm template qwen-chat charts/qwen-chat | $KUBECONFORM
-      - name: Validate Argo CD Application
-        run: $KUBECONFORM < gitops/qwen-chat-application.yaml
-
   security:
     name: Trivy misconfiguration scan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Scan Terraform, Helm chart and Dockerfiles
+      - name: Scan Terraform and Dockerfiles
         run: >-
           docker run --rm -v "$PWD:/src" -w /src aquasec/trivy:latest config
           --severity HIGH,CRITICAL --exit-code 1 .

@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Provision Azure (AKS + GPU pool + Argo CD) with Terraform, then register the Argo CD Application
-# that deploys charts/qwen-chat from Git. Images come from GHCR (built by .github/workflows/release.yml).
+# from azmeena1311/serving-qwen-deployments (folder serving-qwen/). Images come from GHCR,
+# built by .github/workflows/release.yml, which also writes their tag into that repo.
 #
 #   1. terraform apply   -> resource group, AKS (system + T4 GPU pool), NVIDIA device plugin, Argo CD
 #   2. kubectl           -> optional pull secret for private GHCR images, optional Git credentials
-#   3. kubectl apply     -> gitops/qwen-chat-application.yaml; Argo CD syncs the Helm chart from Git,
+#   3. kubectl apply     -> serving-qwen/application.yaml from the deployments repo; Argo CD syncs it,
 #                           then your IP is added as the only source allowed to reach the chat app
 #
-# Needs: terraform, az (logged in), kubectl, this repo on GitHub, and one successful run of the
-# Release workflow (so charts/qwen-chat/values.yaml points at real ghcr.io images).
-# The repo URL and branch Argo CD uses are in gitops/qwen-chat-application.yaml.
-#   GIT_USERNAME / GIT_TOKEN     private repo only: token with read access to the repo
+# Needs: terraform, az (logged in), kubectl, a local clone of the deployments repo, and one
+# successful Release run (so its serving-qwen/values-aks.yaml names images that exist).
+#   DEPLOYMENTS_DIR  default: ../serving-qwen-deployments (next to this repo)
+#   GIT_USERNAME / GIT_TOKEN     token with read access to the deployments repo (it is private)
 #   GHCR_USERNAME / GHCR_TOKEN   private packages only: token with read:packages
 # Costs money while it exists (AKS nodes, T4 GPU node ~ $0.5/hour). Remove with ./infra/destroy.sh
 set -euo pipefail
@@ -18,20 +19,24 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TF_DIR="$ROOT/infra/terraform"
 NAMESPACE="qwen-chat"
-APP_FILE="$ROOT/gitops/qwen-chat-application.yaml"
+DEPLOYMENTS_DIR="${DEPLOYMENTS_DIR:-$ROOT/../serving-qwen-deployments}"
+APP_FILE="$DEPLOYMENTS_DIR/serving-qwen/application.yaml"
 
 for cmd in terraform az kubectl; do
   command -v "$cmd" >/dev/null || { echo "Missing '$cmd'. See README (Deploy to Azure)."; exit 1; }
 done
 az account show -o none 2>/dev/null || { echo "Run 'az login' first."; exit 1; }
 
+[ -f "$APP_FILE" ] || {
+  echo "Missing $APP_FILE"
+  echo "Clone the deployments repo next to this one:"
+  echo "  git clone https://github.com/azmeena1311/serving-qwen-deployments.git \"$ROOT/../serving-qwen-deployments\""
+  echo "or set DEPLOYMENTS_DIR to your clone."
+  exit 1
+}
+git -C "$DEPLOYMENTS_DIR" pull -q --ff-only || echo "    (could not update the deployments clone; using it as is)"
 GIT_REPO_URL="$(sed -n 's/^ *repoURL: *//p' "$APP_FILE")"
 GIT_REVISION="$(sed -n 's/^ *targetRevision: *//p' "$APP_FILE")"
-if grep -q 'ghcr.io/OWNER/' "$ROOT/charts/qwen-chat/values.yaml"; then
-  echo "charts/qwen-chat/values.yaml still says ghcr.io/OWNER/..."
-  echo "Run the Release workflow on GitHub first (it pushes the images and updates that file), then git pull."
-  exit 1
-fi
 
 echo "==> Subscription: $(az account show --query name -o tsv)"
 echo "==> Git source:   $GIT_REPO_URL @ $GIT_REVISION"
@@ -63,7 +68,7 @@ if [ -n "${GHCR_TOKEN:-}" ]; then
 fi
 
 if [ -n "${GIT_TOKEN:-}" ]; then
-  echo "    Registering private Git repo with Argo CD"
+  echo "    Giving Argo CD read access to $GIT_REPO_URL"
   kubectl -n argocd apply -f - <<EOF
 apiVersion: v1
 kind: Secret
