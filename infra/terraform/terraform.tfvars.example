@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars and edit. deploy.sh fills allowed_ip for you if you skip this file.
+allowed_ip     = "203.0.113.10"   # your public IP: curl https://api.ipify.org
+location       = "eastus"
+gpu_vm_size    = "Standard_NC4as_T4_v3"
+gpu_node_count = 1                # 0 = no GPU node, no GPU cost
+# subscription_id = "00000000-0000-0000-0000-000000000000"

@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Provision Azure (AKS + GPU pool + Argo CD) with Terraform, then register the Argo CD Application
+# that deploys charts/qwen-chat from Git. Images come from GHCR (built by .github/workflows/release.yml).
+#
+#   1. terraform apply   -> resource group, AKS (system + T4 GPU pool), NVIDIA device plugin, Argo CD
+#   2. kubectl           -> optional pull secret for private GHCR images, optional Git credentials
+#   3. kubectl apply     -> Argo CD Application; Argo CD syncs the Helm chart from Git
+#
+# Needs: terraform, az (logged in), kubectl, this repo on GitHub, and one successful run of the
+# Release workflow (so charts/qwen-chat/values.yaml points at real ghcr.io images).
+#   GIT_REPO_URL     default: `git remote get-url origin`
+#   GIT_REVISION     default: main
+#   GIT_USERNAME / GIT_TOKEN     private repo only: token with read access to the repo
+#   GHCR_USERNAME / GHCR_TOKEN   private packages only: token with read:packages
+# Costs money while it exists (AKS nodes, T4 GPU node ~ $0.5/hour). Remove with ./infra/destroy.sh
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TF_DIR="$ROOT/infra/terraform"
+NAMESPACE="qwen-chat"
+
+for cmd in terraform az kubectl; do
+  command -v "$cmd" >/dev/null || { echo "Missing '$cmd'. See README (Deploy to Azure)."; exit 1; }
+done
+az account show -o none 2>/dev/null || { echo "Run 'az login' first."; exit 1; }
+
+GIT_REPO_URL="${GIT_REPO_URL:-$(git -C "$ROOT" remote get-url origin 2>/dev/null || true)}"
+GIT_REVISION="${GIT_REVISION:-main}"
+[ -n "$GIT_REPO_URL" ] || { echo "Push this repo to GitHub (or set GIT_REPO_URL): Argo CD deploys from Git."; exit 1; }
+if grep -q 'ghcr.io/OWNER/' "$ROOT/charts/qwen-chat/values.yaml"; then
+  echo "charts/qwen-chat/values.yaml still says ghcr.io/OWNER/..."
+  echo "Run the Release workflow on GitHub first (it pushes the images and updates that file), then git pull."
+  exit 1
+fi
+
+echo "==> Subscription: $(az account show --query name -o tsv)"
+echo "==> Git source:   $GIT_REPO_URL @ $GIT_REVISION"
+
+TF_VARS=()
+if ! grep -qs '^allowed_ip' "$TF_DIR/terraform.tfvars"; then
+  TF_VARS+=(-var "allowed_ip=${ALLOWED_IP:-$(curl -fsS https://api.ipify.org)}")
+fi
+
+echo "==> [1/3] Terraform (review the plan, then type 'yes'; AKS takes ~10-15 min)"
+terraform -chdir="$TF_DIR" init -input=false -upgrade >/dev/null
+terraform -chdir="$TF_DIR" apply ${TF_VARS[@]+"${TF_VARS[@]}"}
+
+out() { terraform -chdir="$TF_DIR" output -raw "$1"; }
+ALLOWED_IP="$(out allowed_ip)"
+
+echo "==> [2/3] Connecting kubectl to AKS"
+eval "$(out get_credentials_command)"
+kubectl get nodes -o wide
+
+kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+if [ -n "${GHCR_TOKEN:-}" ]; then
+  echo "    Creating GHCR pull secret 'ghcr-pull' (private packages)"
+  kubectl -n "$NAMESPACE" create secret docker-registry ghcr-pull \
+    --docker-server=ghcr.io \
+    --docker-username="${GHCR_USERNAME:?set GHCR_USERNAME to your GitHub username}" \
+    --docker-password="$GHCR_TOKEN" \
+    --dry-run=client -o yaml | kubectl apply -f -
+fi
+
+if [ -n "${GIT_TOKEN:-}" ]; then
+  echo "    Registering private Git repo with Argo CD"
+  kubectl -n argocd apply -f - <<EOF
+apiVersion: v1
+kind: Secret
+metadata:
+  name: qwen-chat-repo
+  labels:
+    argocd.argoproj.io/secret-type: repository
+stringData:
+  type: git
+  url: $GIT_REPO_URL
+  username: ${GIT_USERNAME:-git}
+  password: $GIT_TOKEN
+EOF
+fi
+
+echo "==> [3/3] Creating the Argo CD Application"
+sed -e "s#__GIT_REPO_URL__#$GIT_REPO_URL#" \
+    -e "s#__GIT_REVISION__#$GIT_REVISION#" \
+    -e "s#__ALLOWED_IP__#$ALLOWED_IP#" \
+    "$ROOT/gitops/qwen-chat-application.yaml.tpl" | kubectl apply -f -
+
+echo "    Waiting for the chat app's public IP (vLLM may still be loading the model)..."
+LB_IP=""
+for _ in $(seq 1 60); do
+  LB_IP="$(kubectl -n "$NAMESPACE" get svc qwen-chat-frontend -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)"
+  [ -n "$LB_IP" ] && break
+  sleep 10
+done
+
+echo ""
+echo "Done."
+echo "  Chat app:    http://${LB_IP:-<pending: kubectl -n $NAMESPACE get svc qwen-chat-frontend>}"
+echo "  Pods:        kubectl -n $NAMESPACE get pods -w"
+echo "  Argo CD UI:  kubectl -n argocd port-forward svc/argocd-server 8080:443   -> https://localhost:8080"
+echo "               user admin, password: kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d"
+echo "  No GPU cost: set gpu_node_count = 0 and re-run terraform apply"
+echo "  Delete all:  ./infra/destroy.sh"

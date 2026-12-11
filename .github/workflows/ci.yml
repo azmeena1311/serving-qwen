@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python lint + tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: frontend/requirements-dev.txt
+      - run: pip install -r frontend/requirements-dev.txt
+      - name: Ruff lint
+        run: ruff check --output-format=github .
+      - name: Ruff format
+        run: ruff format --check .
+      - name: Pytest (frontend against a fake vLLM server)
+        run: pytest -v
+
+  dockerfiles:
+    name: Dockerfile lint + frontend image smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hadolint
+        run: |
+          for f in frontend/Dockerfile vllm-server/Dockerfile; do
+            echo "::group::$f"
+            docker run --rm -i hadolint/hadolint < "$f"
+            echo "::endgroup::"
+          done
+      - name: Docker build checks
+        run: |
+          docker buildx build --check frontend
+          docker buildx build --check vllm-server
+      - name: Build frontend image
+        run: docker build -t qwen-frontend:ci frontend
+      - name: Smoke test frontend container
+        run: |
+          docker run -d --name fe -p 8501:8501 -e VLLM_BASE_URL=http://127.0.0.1:9/v1 qwen-frontend:ci
+          for _ in $(seq 1 30); do
+            curl -fs localhost:8501/_stcore/health && exit 0
+            sleep 2
+          done
+          docker logs fe
+          exit 1
+
+  shell:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck infra/*.sh
+
+  terraform:
+    name: Terraform fmt + validate + tflint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive -diff
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+      - uses: terraform-linters/setup-tflint@v4
+      - run: tflint --init
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: tflint --format compact
+
+  kubernetes:
+    name: Helm lint + manifest validation
+    runs-on: ubuntu-latest
+    env:
+      KUBECONFORM: >-
+        docker run --rm -i ghcr.io/yannh/kubeconform:latest -strict -summary
+        -schema-location default
+        -schema-location https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Helm lint
+        run: |
+          helm lint --strict charts/qwen-chat
+      - name: Validate rendered manifests (kubeconform)
+        run: |
+          helm template qwen-chat charts/qwen-chat | $KUBECONFORM
+      - name: Validate Argo CD Application
+        run: |
+          sed -e 's#__GIT_REPO_URL__#https://github.com/example/repo.git#' \
+              -e 's#__GIT_REVISION__#main#' -e 's#__ALLOWED_IP__#203.0.113.10#' \
+              gitops/qwen-chat-application.yaml.tpl | $KUBECONFORM
+
+  security:
+    name: Trivy misconfiguration scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan Terraform, Helm chart and Dockerfiles
+        run: >-
+          docker run --rm -v "$PWD:/src" -w /src aquasec/trivy:latest config
+          --severity HIGH,CRITICAL --exit-code 1 .
+
+  workflows:
+    name: actionlint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:latest -color
