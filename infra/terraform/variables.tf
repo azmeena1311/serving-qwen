@@ -33,9 +33,9 @@ variable "kubernetes_version" {
 }
 
 variable "system_vm_size" {
-  description = "VM size for the system node pool (Argo CD, frontend)."
+  description = "VM size for the system node pool (Argo CD, frontend). DSv4 has default quota on new pay-as-you-go subscriptions; DSv5 often has 0."
   type        = string
-  default     = "Standard_D4s_v5"
+  default     = "Standard_D4s_v4"
 }
 
 variable "gpu_vm_size" {

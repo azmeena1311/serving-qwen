@@ -113,7 +113,7 @@ Terraform (`infra/terraform/`) creates two resource groups:
 
 `./infra/destroy.sh` removes both. Terraform also creates:
 - an AKS cluster with RBAC and Calico network policy, whose Kubernetes API only your IP can reach
-- a system node pool (`Standard_D4s_v5`) for Argo CD and the frontend
+- a system node pool (`Standard_D4s_v4`) for Argo CD and the frontend
 - a GPU node pool (`Standard_NC4as_T4_v3`, one NVIDIA T4 with 16 GB). Its nodes are labelled `accelerator=nvidia` and carry the taint `nvidia.com/gpu=present:NoSchedule`, so only GPU workloads run there.
 - the NVIDIA device plugin, so pods can request `nvidia.com/gpu`
 - Argo CD, with its UI kept private
@@ -126,7 +126,7 @@ Main Terraform variables (set them in `infra/terraform/terraform.tfvars`, copied
 | `location` | `eastus` | must have T4 quota |
 | `gpu_vm_size` | `Standard_NC4as_T4_v3` | |
 | `gpu_node_count` | `1` | `0` removes the GPU node and stops its cost |
-| `system_vm_size` | `Standard_D4s_v5` | |
+| `system_vm_size` | `Standard_D4s_v4` | DSv4 has quota by default on new subscriptions |
 
 ### Access you need
 
