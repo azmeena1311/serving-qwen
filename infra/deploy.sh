@@ -39,6 +39,17 @@ git -C "$DEPLOYMENTS_DIR" pull -q --ff-only || echo "    (could not update the d
 GIT_REPO_URL="$(sed -n 's/^ *repoURL: *//p' "$APP_FILE")"
 GIT_REVISION="$(sed -n 's/^ *targetRevision: *//p' "$APP_FILE")"
 
+# Argo CD needs read access to the (private) repo with the chart. Ask for the token if it isn't
+# exported; it is read without echo and only stored in the cluster as Argo CD repo credentials.
+if [ -z "${GIT_TOKEN:-}" ] && [ -t 0 ]; then
+  echo "Argo CD needs a GitHub token to read $GIT_REPO_URL"
+  echo "(fine-grained, Contents: read on that repo; press Enter to skip if the repo is public)."
+  read -rsp "GitHub token: " GIT_TOKEN; echo
+fi
+if [ -n "${GIT_TOKEN:-}" ] && [ -z "${GIT_USERNAME:-}" ]; then
+  GIT_USERNAME="$(printf '%s' "$GIT_REPO_URL" | sed -E 's#https://github.com/([^/]+)/.*#\1#')"
+fi
+
 echo "==> Subscription: $(az account show --query name -o tsv)"
 echo "==> Git source:   $GIT_REPO_URL @ $GIT_REVISION"
 
